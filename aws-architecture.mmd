@@ -1,0 +1,146 @@
+
+flowchart LR
+  %% High-level user entry
+  U[User / Device] --> CF[CloudFront Distribution]
+  CF --> ACM[Certificate Manager (TLS)]
+  CF --> APIGW[API Gateway]
+  CF --> S3Static[S3 Buckets (static web)]
+  APIGW -->|Auth| Cognito[Cognito User Pools]
+  APIGW -->|Routes| VPCIn[VPC Ingress]
+
+  %% Networking & security
+  subgraph VPC[VPC (subnets, security groups)]
+    direction LR
+    ELB[ELB / ALB / NLB]:::edge --> TG[Target Groups]
+    VPCIn --> ELB
+    NAT[NAT Gateways]
+    ENI[Network Interfaces]
+    VPN[VPN Tunnels & Connections]
+    TGW[Transit Gateway]
+    PL[PrivateLink Endpoints]
+  end
+  TGW --- VPC
+  VPN --- VPC
+  PL --- VPC
+
+  %% Compute & orchestration
+  subgraph Compute[Compute & Orchestration]
+    direction LR
+    subgraph EKS[Kubernetes Clusters (EKS)]
+      direction TB
+      CoreDNS[CoreDNS]:::svc
+      Deploy[Kubernetes Deployments]:::ctl
+      Stateful[Kubernetes StatefulSets]:::ctl
+      DS[Kubernetes DaemonSets]:::ctl
+      Cron[Kubernetes CronJobs]:::ctl
+      Job[Kubernetes Jobs]:::ctl
+      Pods[Kubernetes Pods]:::work
+      PV[Kubernetes Persistent Volumes]:::data
+      PVC[Kubernetes Persistent Volume Claims]:::data
+      Containers[Containers]:::work
+      CoreDNS --> Pods
+      Deploy --> Pods
+      Stateful --> Pods
+      DS --> Pods
+      Cron --> Job --> Pods
+      Pods -.mounts.-> PVC -.binds.-> PV
+      Pods --> Containers
+    end
+    Lambda[Lambda Functions (aliases, regions)]:::svc
+    ASG[Auto Scaling Groups]:::ctl
+  end
+
+  TG -->|Forward| EKS
+  TG -->|Forward| Lambda
+  ASG --- EKS
+
+  %% Data storage & databases
+  subgraph Data[Data storage & databases]
+    direction LR
+    RDS[RDS (clusters, instances)]:::data
+    DDB[DynamoDB (regions, tables)]:::data
+    Redis[ElastiCache Redis (clusters, shards, replicas)]:::data
+    EBS[EBS Volumes]:::data
+    S3[S3 Buckets]:::data
+  end
+
+  Pods -->|SQL| RDS
+  Pods -->|NoSQL| DDB
+  Pods -->|Cache| Redis
+  Pods -.block.-> EBS
+  Lambda --> S3
+  APIGW --> Lambda
+
+  %% Messaging, queues, and streaming
+  subgraph Messaging[Messaging, queues & streaming]
+    direction LR
+    SNS[SNS Topics]:::msg
+    SQS[SQS Queues]:::msg
+    MSK[Managed Kafka (brokers, topics)]:::msg
+    KDS[Kinesis Delivery Streams]:::msg
+    SFN[Step Functions (API usages)]:::ctl
+    Events[All Events]:::evt
+    Rules[Event Rules]:::evt
+  end
+  Pods --> SNS
+  Lambda --> SNS
+  SNS --> SQS
+  MSK <-->|stream| Pods
+  KDS --> S3
+  SFN --> Lambda
+  Rules -.from-> Events
+  Events --> SNS
+  Events --> KDS
+
+  %% Monitoring & observability
+  subgraph Observability[Monitoring & observability]
+    direction LR
+    CWLogs[Logs (CloudWatch Logs)]:::obs
+    CWStream[CloudWatch Metric Streams]:::obs
+    Synth[Synthetic Monitors]:::obs
+    Checks[Checks (health & SLA)]:::obs
+    Managers[Managers (ops/admin)]:::ctl
+    ServiceLimits[Service limits (quotas)]:::ctl
+  end
+  Pods --> CWLogs
+  Lambda --> CWLogs
+  ELB --> CWLogs
+  CWStream --> Managers
+  Synth --> Managers
+  Checks --> Managers
+  ServiceLimits --> Managers
+
+  %% Backup, scaling & failover
+  subgraph Resilience[Backup, scaling & failover]
+    direction LR
+    Backups[Backups (RDS, EBS, S3 versions)]:::ctl
+    ASG -->|Scale out/in| EKS
+    RDS --> Backups
+    EBS --> Backups
+    S3 --> Backups
+    TGW -->|Multi-VPC| Resilience
+  end
+
+  %% AI/ML & additional services
+  subgraph AIML[AI/ML & additional services]
+    direction LR
+    Transcribe[Transcribe (speech->text)]:::svc
+    SES[SES Regions (email)]:::svc
+    PrivateNote[Amazon Web Services (platform layer)]:::note
+  end
+  APIGW --> Transcribe
+  Lambda --> SES
+
+  %% Global distribution
+  CF -.origin.-> S3
+  CF -.origin.-> ELB
+
+  classDef edge stroke-dasharray: 2 2;
+  classDef svc fill:#eef,stroke:#666;
+  classDef ctl fill:#efe,stroke:#666;
+  classDef work fill:#ffe,stroke:#666;
+  classDef data fill:#fef,stroke:#666;
+  classDef msg fill:#eef5ff,stroke:#666;
+  classDef evt fill:#fff0e6,stroke:#666;
+  classDef obs fill:#e6fff2,stroke:#666;
+  classDef note fill:#f8f8f8,stroke:#888;
